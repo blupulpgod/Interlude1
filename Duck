@@ -1,0 +1,268 @@
+// ==================================================
+// PROJECT: LESSER WHISTLING DUCK POPULATION HISTORY
+// CONCEPT: Flock with PERMANENT TRAILS & DYNAMIC COLOR
+// DATA: Abundance data from 2000-2022
+// COLOR: Blue (High Abundance) <-> Pink/Red (Low Abundance)
+// ==================================================
+
+let flock = [];
+let years = [];
+let columnWidth;
+let currentYearIndex = 0;
+let targetPositions = []; 
+let maxBirds = 400; 
+
+// DATA: Normalized Abundance 
+let data = [
+  { year: 2000, abundance: 0.10 }, { year: 2001, abundance: 0.10 },
+  { year: 2002, abundance: 0.10 }, { year: 2003, abundance: 0.10 },
+  { year: 2004, abundance: 0.10 }, { year: 2005, abundance: 0.10 },
+  { year: 2006, abundance: 0.10 }, { year: 2007, abundance: 0.20 },
+  { year: 2008, abundance: 0.20 }, { year: 2009, abundance: 0.20 },
+  { year: 2010, abundance: 0.20 }, { year: 2011, abundance: 0.35 },
+  { year: 2012, abundance: 0.35 }, { year: 2013, abundance: 0.95 }, // PEAK
+  { year: 2014, abundance: 0.80 }, { year: 2015, abundance: 0.40 }, 
+  { year: 2016, abundance: 0.25 }, { year: 2017, abundance: 0.30 }, 
+  { year: 2018, abundance: 0.20 }, { year: 2019, abundance: 0.28 }, 
+  { year: 2020, abundance: 0.22 }, { year: 2021, abundance: 0.15 }, 
+  { year: 2022, abundance: 0.18 }
+];
+
+function setup() {
+  createCanvas(windowWidth, windowHeight);
+  
+  // 1. BACKGROUND SETUP
+  // We set this ONCE. We do not clear it, so trails stay forever.
+  background(0); 
+  
+  columnWidth = width / data.length;
+
+  // Pre-calculate column centers
+  for (let i = 0; i < data.length; i++) {
+    targetPositions.push(createVector(i * columnWidth + columnWidth / 2, height / 2));
+    years.push(data[i].year);
+  }
+  
+  // Draw grid once
+  drawGrid();
+
+  // Initialize small flock
+  for (let i = 0; i < 20; i++) {
+    flock.push(new Boid(targetPositions[0].x, random(height)));
+  }
+}
+
+function draw() {
+  // --- ANIMATION LOGIC ---
+  let totalDuration = 2700; // 45 seconds total
+  let progress = constrain(frameCount / totalDuration, 0, 1);
+  let currentTargetX = progress * width;
+  let currentTarget = createVector(currentTargetX, height / 2);
+
+  currentYearIndex = floor(progress * (data.length - 1));
+  if (currentYearIndex >= data.length) currentYearIndex = data.length - 1;
+  let currentData = data[currentYearIndex];
+
+  // --- COLOR CALCULATION ---
+  // Define colors
+  let colorLow = color(255, 50, 100); // Reddish Pink
+  let colorHigh = color(50, 150, 255); // Bluish
+  
+  // Mix color based on abundance
+  // map(value, minInput, maxInput, minOutput, maxOutput)
+  let amt = map(currentData.abundance, 0, 1, 0, 1);
+  let currentColor = lerpColor(colorLow, colorHigh, amt);
+  
+  // Set transparency (Alpha) so trails build up slowly
+  currentColor.setAlpha(50); 
+
+  // --- POPULATION CONTROL ---
+  let targetPopulation = map(currentData.abundance, 0, 1, 20, maxBirds);
+
+  if (flock.length < targetPopulation) {
+    flock.push(new Boid(currentTargetX + random(-50, 50), height / 2 + random(-100, 100)));
+  } else if (flock.length > targetPopulation) {
+    flock.splice(0, 1);
+  }
+
+  // --- UPDATE FLOCK ---
+  for (let boid of flock) {
+    let seekForce = boid.seek(currentTarget);
+    boid.applyForce(seekForce);
+    
+    boid.flock(flock);
+    boid.update();
+    
+    // Pass the calculated color to the show function
+    boid.show(currentColor);
+  }
+}
+
+function drawGrid() {
+  stroke(255, 30); // Very faint grid lines
+  strokeWeight(1);
+  textAlign(CENTER, BOTTOM);
+  textSize(14);
+  fill(255);
+  noStroke();
+
+  for (let i = 0; i < data.length; i++) {
+    let x = i * columnWidth;
+    stroke(255, 30);
+    line(x, 0, x, height);
+    noStroke();
+    text(data[i].year, x + columnWidth / 2, height - 10);
+  }
+}
+
+// ================= BOID CLASS =================
+class Boid {
+  constructor(x, y) {
+    this.pos = createVector(x, y);
+    this.vel = p5.Vector.random2D();
+    this.vel.setMag(random(2, 4));
+    this.acc = createVector();
+    this.maxForce = 0.1;
+    this.maxSpeed = 4;
+    this.size = random(2, 4); 
+  }
+
+  flock(boids) {
+    let sep = this.separate(boids);
+    let ali = this.align(boids);
+    let coh = this.cohesion(boids);
+    
+    sep.mult(2.0);  
+    ali.mult(1.0);
+    coh.mult(1.0);
+    
+    this.applyForce(sep);
+    this.applyForce(ali);
+    this.applyForce(coh);
+  }
+
+  seek(target) {
+    let desired = p5.Vector.sub(target, this.pos);
+    let d = desired.mag();
+    if (d < 100) {
+      let m = map(d, 0, 100, 0, this.maxSpeed);
+      desired.setMag(m);
+    } else {
+      desired.setMag(this.maxSpeed);
+    }
+    let steer = p5.Vector.sub(desired, this.vel);
+    steer.limit(this.maxForce);
+    return steer;
+  }
+
+  applyForce(force) {
+    this.acc.add(force);
+  }
+
+  update() {
+    this.vel.add(this.acc);
+    this.vel.limit(this.maxSpeed);
+    this.pos.add(this.vel);
+    this.acc.mult(0);
+    
+    // Keep birds somewhat centered vertically
+    if (this.pos.y < 50) this.applyForce(createVector(0, 0.5));
+    if (this.pos.y > height - 50) this.applyForce(createVector(0, -0.5));
+  }
+
+  show(col) {
+    // Use the dynamic color passed from draw()
+    fill(col); 
+    noStroke();
+    
+    push();
+    translate(this.pos.x, this.pos.y);
+    rotate(this.vel.heading() + radians(90));
+    
+    beginShape();
+    vertex(0, -this.size * 2);
+    vertex(-this.size, this.size * 2);
+    vertex(0, this.size);
+    vertex(this.size, this.size * 2);
+    endShape(CLOSE);
+    pop();
+  }
+
+  // --- STANDARD FLOCKING RULES ---
+  separate(boids) {
+    let desiredseparation = 20.0;
+    let steer = createVector(0, 0);
+    let count = 0;
+    for (let other of boids) {
+      let d = p5.Vector.dist(this.pos, other.pos);
+      if ((d > 0) && (d < desiredseparation)) {
+        let diff = p5.Vector.sub(this.pos, other.pos);
+        diff.normalize();
+        diff.div(d);
+        steer.add(diff);
+        count++;
+      }
+    }
+    if (count > 0) {
+      steer.div(count);
+    }
+    if (steer.mag() > 0) {
+      steer.normalize();
+      steer.mult(this.maxSpeed);
+      steer.sub(this.vel);
+      steer.limit(this.maxForce);
+    }
+    return steer;
+  }
+
+  align(boids) {
+    let neighbordist = 50;
+    let sum = createVector(0, 0);
+    let count = 0;
+    for (let other of boids) {
+      let d = p5.Vector.dist(this.pos, other.pos);
+      if ((d > 0) && (d < neighbordist)) {
+        sum.add(other.vel);
+        count++;
+      }
+    }
+    if (count > 0) {
+      sum.div(count);
+      sum.normalize();
+      sum.mult(this.maxSpeed);
+      let steer = p5.Vector.sub(sum, this.vel);
+      steer.limit(this.maxForce);
+      return steer;
+    } else {
+      return createVector(0, 0);
+    }
+  }
+
+  cohesion(boids) {
+    let neighbordist = 50;
+    let sum = createVector(0, 0);
+    let count = 0;
+    for (let other of boids) {
+      let d = p5.Vector.dist(this.pos, other.pos);
+      if ((d > 0) && (d < neighbordist)) {
+        sum.add(other.pos);
+        count++;
+      }
+    }
+    if (count > 0) {
+      sum.div(count);
+      let targetForce = this.seek(sum);
+      targetForce.mult(1.0); 
+      return targetForce;
+    } else {
+      return createVector(0, 0);
+    }
+  }
+}
+
+function windowResized() {
+  resizeCanvas(windowWidth, windowHeight);
+  background(0); // Reset if window changes size
+  columnWidth = width / data.length;
+  drawGrid();
+}
